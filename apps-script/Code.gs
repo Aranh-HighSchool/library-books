@@ -52,13 +52,14 @@ const CONFIG = {
   FIRST_STUDENT_ROW: 12,
   MIN_DISPLAY_ROWS: 10, // បង្កើតជួរដេកទទេមាន Border យ៉ាងតិច 10 ជួរ (Row 12-21)
   FIRST_MONTH_COL: 4,   // Column D
-  SLOT_WIDTH: 4,        // [ចំណងជើងសៀវភៅ, កាលបរិច្ឆេទខ្ចី, កាលបរិច្ឆេទសង, ស្ថានភាព]
+  SLOT_WIDTH: 5,        // [ចំណងជើងសៀវភៅ, កូដសៀវភៅ, កាលបរិច្ឆេទខ្ចី, កាលបរិច្ឆេទសង, ស្ថានភាព]
+  LEGACY_SLOT_WIDTH: 4, // ទម្រង់ចាស់ [ចំណងជើងសៀវភៅ, កាលបរិច្ឆេទខ្ចី, កាលបរិច្ឆេទសង, ស្ថានភាព]
   DEFAULT_SLOTS_PER_MONTH: 2,
   STATUS_BORROWED: 'កំពុងខ្ចី',
   STATUS_RETURNED: 'សងរួច',
   BORROW_DATE_HIGHLIGHT: '#ffff00',
   DATE_FORMAT: 'dd/MM/yyyy',
-  SUB_HEADERS: ['ចំណងជើងសៀវភៅ', 'កាលបរិច្ឆេទខ្ចី', 'កាលបរិច្ឆេទសង', 'ស្ថានភាព'],
+  SUB_HEADERS: ['ចំណងជើងសៀវភៅ', 'កូដសៀវភៅ', 'កាលបរិច្ឆេទខ្ចី', 'កាលបរិច្ឆេទសង', 'ស្ថានភាព'],
   KHMER_MONTHS: [
     'ខែមករា', 'ខែកុម្ភៈ', 'ខែមីនា', 'ខែមេសា',
     'ខែឧសភា', 'ខែមិថុនា', 'ខែកក្កដា', 'ខែសីហា',
@@ -82,10 +83,27 @@ function onOpen() {
     SpreadsheetApp.getUi()
       .createMenu('📚 បណ្ណាល័យ')
       .addItem('រៀបចំ/អាប់ដេតតារាង ClassData (% សិស្ស)', 'menuSetupClassData')
+      .addItem('បន្ថែមជួរ "កូដសៀវភៅ" លើគ្រប់ Tab ថ្នាក់', 'menuUpgradeBookCodeColumns')
       .addItem('រៀបចំទម្រង់ថ្នាក់បច្ចុប្បន្ន', 'menuApplyTemplateCurrentSheet')
       .addItem('រៀបចំទម្រង់គ្រប់ Tab ថ្នាក់', 'menuApplyTemplateAllClasses')
       .addToUi();
   } catch (ignore) {}
+}
+
+function menuUpgradeBookCodeColumns() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheets = getClassSheets_(ss);
+  let upgradedCount = 0;
+  sheets.forEach(function (sheet) {
+    if (ensureBookCodeColumnsInSheet_(sheet)) {
+      upgradedCount += 1;
+    }
+  });
+  SpreadsheetApp.getUi().alert(
+    upgradedCount > 0
+      ? 'បានបន្ថែមជួរឈរ "កូដសៀវភៅ" ដោយជោគជ័យលើ ' + upgradedCount + ' Tab ថ្នាក់!'
+      : 'គ្រប់ Tab ថ្នាក់មានជួរឈរ "កូដសៀវភៅ" រួចរាល់ហើយ!'
+  );
 }
 
 function menuSetupClassData() {
@@ -247,21 +265,25 @@ function getBorrowedBooks_(className, studentName) {
     const rowDisplays = sheet.getRange(studentRow, CONFIG.FIRST_MONTH_COL, 1, rowWidth).getDisplayValues()[0];
 
     blocks.forEach(function (block) {
+      const slotLayout = getSlotLayoutForBlock_(sheet, block);
       let slotIndex = 0;
-      for (let col = block.startCol; col + 3 <= block.endCol; col += CONFIG.SLOT_WIDTH) {
+      for (let col = block.startCol; col + slotLayout.width - 1 <= block.endCol; col += slotLayout.width) {
         slotIndex += 1;
         const offset = col - CONFIG.FIRST_MONTH_COL;
         const title = cleanText_(rowDisplays[offset]);
-        const borrowDate = cleanText_(rowDisplays[offset + 1]) || formatCellDate_(rowValues[offset + 1]);
-        const returnDate = cleanText_(rowDisplays[offset + 2]) || formatCellDate_(rowValues[offset + 2]);
-        const status = normalizeKhmer_(rowDisplays[offset + 3]);
+        const bookCode = slotLayout.codeOffset >= 0 ? cleanText_(rowDisplays[offset + slotLayout.codeOffset]) : '';
+        const borrowDate = cleanText_(rowDisplays[offset + slotLayout.borrowDateOffset]) || formatCellDate_(rowValues[offset + slotLayout.borrowDateOffset]);
+        const returnDate = cleanText_(rowDisplays[offset + slotLayout.returnDateOffset]) || formatCellDate_(rowValues[offset + slotLayout.returnDateOffset]);
+        const status = normalizeKhmer_(rowDisplays[offset + slotLayout.statusOffset]);
 
         if (title && status === normalizeKhmer_(CONFIG.STATUS_BORROWED) && !returnDate) {
           items.push({
             monthName: block.monthName,
             slotIndex: slotIndex,
             startCol: col,
+            slotWidth: slotLayout.width,
             bookTitle: title,
+            bookCode: bookCode,
             borrowDate: borrowDate,
             status: CONFIG.STATUS_BORROWED
           });
@@ -290,21 +312,42 @@ function handleBorrow_(payload) {
   const borrowDateIso = cleanText_(payload.borrowDate);
   const requestedMonth = cleanText_(payload.monthName);
 
-  // គាំទ្រទាំងការខ្ចីច្រើនក្បាល (bookTitles array) និង 1 ក្បាល (bookTitle string)
-  const rawTitles = Array.isArray(payload.bookTitles)
-    ? payload.bookTitles
-    : (payload.bookTitle ? [payload.bookTitle] : []);
+  // គាំទ្រទាំងការខ្ចីច្រើនក្បាលជាមួយកូដ (items array) និងទម្រង់ចាស់ (bookTitles / bookTitle)
+  let rawItems = [];
+  let requireCode = false;
+  if (Array.isArray(payload.items) && payload.items.length > 0) {
+    requireCode = true;
+    rawItems = payload.items.map(function (it) {
+      return {
+        bookTitle: cleanText_(it.bookTitle || it.bookName),
+        bookCode: cleanText_(it.bookCode)
+      };
+    });
+  } else if (Array.isArray(payload.bookTitles)) {
+    rawItems = payload.bookTitles.map(function (t) {
+      return { bookTitle: cleanText_(t), bookCode: '' };
+    });
+  } else if (payload.bookTitle) {
+    rawItems = [{
+      bookTitle: cleanText_(payload.bookTitle),
+      bookCode: cleanText_(payload.bookCode)
+    }];
+  }
 
-  const bookTitles = [];
+  const borrowItems = [];
   const seenReqTitles = {};
-  rawTitles.forEach(function (t) {
-    const cleaned = cleanText_(t);
-    if (!cleaned) return;
-    const key = normalizeKhmer_(cleaned);
-    if (seenReqTitles[key]) return;
+  for (let i = 0; i < rawItems.length; i++) {
+    const cleanedTitle = cleanText_(rawItems[i].bookTitle);
+    const cleanedCode = cleanText_(rawItems[i].bookCode);
+    if (!cleanedTitle) continue;
+    if (requireCode && !cleanedCode) {
+      return { ok: false, error: 'សូមបញ្ចូលកូដសៀវភៅសម្រាប់ "' + cleanedTitle + '"។' };
+    }
+    const key = normalizeKhmer_(cleanedTitle);
+    if (seenReqTitles[key]) continue;
     seenReqTitles[key] = true;
-    bookTitles.push(cleaned);
-  });
+    borrowItems.push({ bookTitle: cleanedTitle, bookCode: cleanedCode });
+  }
 
   if (!className) return { ok: false, error: 'សូមជ្រើសរើស ឬវាយឈ្មោះថ្នាក់។' };
   if (isExcludedSheet_(className)) {
@@ -312,7 +355,7 @@ function handleBorrow_(payload) {
   }
   if (!studentName) return { ok: false, error: 'សូមបញ្ចូលគោត្តនាម-នាមសិស្ស។' };
   if (!gender) return { ok: false, error: 'សូមជ្រើសរើសភេទ (ប ឬ ស)។' };
-  if (bookTitles.length === 0) return { ok: false, error: 'សូមបញ្ចូល ឬជ្រើសរើសចំណងជើងសៀវភៅយ៉ាងតិច ១ ក្បាល។' };
+  if (borrowItems.length === 0) return { ok: false, error: 'សូមបញ្ចូល ឬជ្រើសរើសចំណងជើងសៀវភៅយ៉ាងតិច ១ ក្បាល។' };
 
   const borrowDateObj = parseIsoDate_(borrowDateIso);
   if (!borrowDateObj) {
@@ -340,6 +383,9 @@ function handleBorrow_(payload) {
       ensureClassTemplate_(sheet, monthName, false);
     }
 
+    // ធានាថា Tab ចាស់ (4 Columns) ត្រូវបានបន្ថែមជួរ "កូដសៀវភៅ" ស្វ័យប្រវត្តិដោយមិនបាត់ទិន្នន័យ
+    ensureBookCodeColumnsInSheet_(sheet);
+
     const actualClassName = sheet.getName();
 
     // 2. រក ឬបន្ថែមជួរដេកសិស្ស
@@ -358,12 +404,12 @@ function handleBorrow_(payload) {
     // 3. ការពារខ្ចីសៀវភៅចំណងជើងដដែលស្ទួន ពេលកំពុងខ្ចីមិនទាន់សង (ពិនិត្យទាំងអស់មុនសរសេរ)
     const activeBooks = getBorrowedBooks_(actualClassName, studentName);
     if (activeBooks.ok && activeBooks.items.length > 0) {
-      const duplicateTitles = bookTitles.filter(function (title) {
-        const norm = normalizeKhmer_(title);
-        return activeBooks.items.some(function (it) {
-          return normalizeKhmer_(it.bookTitle) === norm;
+      const duplicateTitles = borrowItems.filter(function (it) {
+        const norm = normalizeKhmer_(it.bookTitle);
+        return activeBooks.items.some(function (active) {
+          return normalizeKhmer_(active.bookTitle) === norm;
         });
-      });
+      }).map(function (it) { return it.bookTitle; });
       if (duplicateTitles.length > 0) {
         return {
           ok: false,
@@ -397,7 +443,9 @@ function handleBorrow_(payload) {
     let newSlotsCount = 0;
     let newBooksCount = 0;
 
-    bookTitles.forEach(function (bookTitle) {
+    borrowItems.forEach(function (item) {
+      const bookTitle = item.bookTitle;
+      const bookCode = item.bookCode;
       let targetCol = findEmptySlotCol_(sheet, studentRow, block);
       let createdNewSlot = false;
 
@@ -407,13 +455,20 @@ function handleBorrow_(payload) {
         newSlotsCount += 1;
       }
 
-      const slotNumber = Math.floor((targetCol - block.startCol) / CONFIG.SLOT_WIDTH) + 1;
+      const slotLayout = getSlotLayoutForBlock_(sheet, block);
+      const slotNumber = Math.floor((targetCol - block.startCol) / slotLayout.width) + 1;
       const titleCell = sheet.getRange(studentRow, targetCol);
-      const borrowDateCell = sheet.getRange(studentRow, targetCol + 1);
-      const returnDateCell = sheet.getRange(studentRow, targetCol + 2);
-      const statusCell = sheet.getRange(studentRow, targetCol + 3);
+      const codeCell = slotLayout.codeOffset >= 0 ? sheet.getRange(studentRow, targetCol + slotLayout.codeOffset) : null;
+      const borrowDateCell = sheet.getRange(studentRow, targetCol + slotLayout.borrowDateOffset);
+      const returnDateCell = sheet.getRange(studentRow, targetCol + slotLayout.returnDateOffset);
+      const statusCell = sheet.getRange(studentRow, targetCol + slotLayout.statusOffset);
 
       titleCell.setValue(bookTitle);
+      if (codeCell) {
+        codeCell
+          .setNumberFormat('@')
+          .setValue(bookCode ? String(bookCode) : '');
+      }
       borrowDateCell
         .setValue(borrowDateObj)
         .setNumberFormat(CONFIG.DATE_FORMAT)
@@ -421,7 +476,7 @@ function handleBorrow_(payload) {
       returnDateCell.clearContent();
       statusCell.setValue(CONFIG.STATUS_BORROWED);
 
-      sheet.getRange(studentRow, targetCol, 1, CONFIG.SLOT_WIDTH)
+      sheet.getRange(studentRow, targetCol, 1, slotLayout.width)
         .setVerticalAlignment('middle')
         .setWrap(true)
         .setFontFamily('Kantumruy Pro')
@@ -429,6 +484,7 @@ function handleBorrow_(payload) {
         .setBorder(true, true, true, true, true, true, '#000000', SpreadsheetApp.BorderStyle.SOLID);
 
       titleCell.setHorizontalAlignment('left');
+      if (codeCell) codeCell.setHorizontalAlignment('center');
       borrowDateCell.setHorizontalAlignment('center');
       returnDateCell.setHorizontalAlignment('center');
       statusCell.setHorizontalAlignment('center');
@@ -441,6 +497,7 @@ function handleBorrow_(payload) {
         studentName: studentName,
         gender: gender,
         bookTitle: bookTitle,
+        bookCode: bookCode,
         monthName: block.monthName,
         slotNumber: slotNumber,
         borrowDate: formattedDate,
@@ -501,17 +558,19 @@ function handleReturn_(payload) {
   if (Array.isArray(payload.items) && payload.items.length > 0) {
     rawItems = payload.items.map(function (it) {
       return {
-        bookTitle: cleanText_(it.bookTitle),
+        bookTitle: cleanText_(it.bookTitle || it.bookName),
+        bookCode: cleanText_(it.bookCode),
         startCol: Number(it.startCol || 0)
       };
     });
   } else if (Array.isArray(payload.bookTitles) && payload.bookTitles.length > 0) {
     rawItems = payload.bookTitles.map(function (t) {
-      return { bookTitle: cleanText_(t), startCol: 0 };
+      return { bookTitle: cleanText_(t), bookCode: '', startCol: 0 };
     });
   } else if (payload.bookTitle) {
     rawItems = [{
       bookTitle: cleanText_(payload.bookTitle),
+      bookCode: cleanText_(payload.bookCode),
       startCol: Number(payload.startCol || 0)
     }];
   }
@@ -554,7 +613,8 @@ function handleReturn_(payload) {
     const matchedItems = [];
     const missingTitles = [];
 
-    rawItems.forEach(function (req) {
+    for (let i = 0; i < rawItems.length; i++) {
+      const req = rawItems[i];
       const normTitle = normalizeKhmer_(req.bookTitle);
       let match = null;
 
@@ -570,12 +630,19 @@ function handleReturn_(payload) {
       }
 
       if (match) {
+        // ផ្ទៀងផ្ទាត់កូដសៀវភៅដូច Main Books (ប្រសិនបើទិន្នន័យខ្ចីមានកូដ និងអ្នកប្រើបានវាយកូដ)
+        if (match.bookCode && req.bookCode && toAsciiDigits_(req.bookCode) !== toAsciiDigits_(match.bookCode)) {
+          return {
+            ok: false,
+            error: 'កូដសៀវភៅ "' + match.bookTitle + '" មិនត្រូវគ្នាទេ! កូដដែលបានខ្ចីគឺ "' + match.bookCode + '" ប៉ុន្តែអ្នកបានបញ្ចូល "' + req.bookCode + '"។'
+          };
+        }
         usedStartCols[match.startCol] = true;
         matchedItems.push(match);
       } else {
         missingTitles.push(req.bookTitle);
       }
-    });
+    }
 
     if (missingTitles.length > 0) {
       return {
@@ -589,9 +656,11 @@ function handleReturn_(payload) {
 
     matchedItems.forEach(function (match) {
       const targetCol = match.startCol;
-      const borrowDateCell = sheet.getRange(studentRow, targetCol + 1);
-      const returnDateCell = sheet.getRange(studentRow, targetCol + 2);
-      const statusCell = sheet.getRange(studentRow, targetCol + 3);
+      const w = match.slotWidth || CONFIG.LEGACY_SLOT_WIDTH;
+      const hasCode = w >= 5;
+      const borrowDateCell = sheet.getRange(studentRow, targetCol + (hasCode ? 2 : 1));
+      const returnDateCell = sheet.getRange(studentRow, targetCol + (hasCode ? 3 : 2));
+      const statusCell = sheet.getRange(studentRow, targetCol + (hasCode ? 4 : 3));
 
       borrowDateCell.setBackground(null);
       returnDateCell
@@ -609,6 +678,7 @@ function handleReturn_(payload) {
         studentName: studentName,
         gender: gender,
         bookTitle: match.bookTitle,
+        bookCode: match.bookCode || '',
         monthName: match.monthName,
         slotNumber: match.slotIndex,
         borrowDate: match.borrowDate,
@@ -655,12 +725,15 @@ function createClassSheetWithTemplate_(ss, className, monthName) {
 
     // សម្អាតទិន្នន័យសិស្សចាស់ក្នុង Template (ទុកតែ Format និង Border)
     const maxRows = Math.max(newSheet.getLastRow(), CONFIG.FIRST_STUDENT_ROW);
-    const maxCols = Math.max(newSheet.getLastColumn(), 11);
+    const maxCols = Math.max(newSheet.getLastColumn(), CONFIG.FIRST_MONTH_COL + (CONFIG.DEFAULT_SLOTS_PER_MONTH * CONFIG.SLOT_WIDTH) - 1);
     if (maxRows >= CONFIG.FIRST_STUDENT_ROW) {
       newSheet.getRange(CONFIG.FIRST_STUDENT_ROW, 1, maxRows - CONFIG.FIRST_STUDENT_ROW + 1, maxCols)
         .clearContent()
         .setBackground(null);
     }
+
+    // ធានាថា Template ចាស់ (4 Columns) ក៏ទទួលបានជួរ "កូដសៀវភៅ" ស្វ័យប្រវត្តិ
+    ensureBookCodeColumnsInSheet_(newSheet);
 
     // ប្តូរឈ្មោះប្លុកខែដំបូងលើ Template (ឧ. D10:K10) ឱ្យត្រូវនឹងខែដែលសិស្សជ្រើស (មិនទុកខែចាស់ពី Template ទេ)
     const tplBlocks = getMonthBlocks_(newSheet);
@@ -680,7 +753,8 @@ function createClassSheetWithTemplate_(ss, className, monthName) {
 
 function hasSchoolTemplate_(sheet) {
   const vals = sheet.getRange(1, 1, 11, 3).getDisplayValues();
-  const row1HasKingdom = cleanText_(sheet.getRange(1, 1, 1, 11).getDisplayValues()[0].join(' ')).indexOf('ព្រះរាជាណាចក្រកម្ពុជា') !== -1;
+  const checkCols = Math.max(Math.min(sheet.getMaxColumns(), CONFIG.FIRST_MONTH_COL + (CONFIG.DEFAULT_SLOTS_PER_MONTH * CONFIG.SLOT_WIDTH) - 1), 11);
+  const row1HasKingdom = cleanText_(sheet.getRange(1, 1, 1, checkCols).getDisplayValues()[0].join(' ')).indexOf('ព្រះរាជាណាចក្រកម្ពុជា') !== -1;
   const row8HasTotal = normalizeKhmer_(vals[7][0]) === normalizeKhmer_('សរុប');
   const row10HasNo = normalizeKhmer_(vals[9][0]) === normalizeKhmer_('ល.រ');
   const row10HasName = normalizeKhmer_(vals[9][1]).indexOf('គោត្តនាម') !== -1;
@@ -700,24 +774,28 @@ function ensureClassTemplate_(sheet, monthName, force) {
 }
 
 function applySchoolTemplateLayout_(sheet, monthName) {
-  const totalBaseCols = CONFIG.FIRST_MONTH_COL + (CONFIG.DEFAULT_SLOTS_PER_MONTH * CONFIG.SLOT_WIDTH) - 1; // 11 (Col K)
+  // ធានាថាប្លុកខែចាស់ៗ (4 Columns) ត្រូវបានបន្ថែមជួរ "កូដសៀវភៅ" មុនរៀបចំ Style
+  ensureBookCodeColumnsInSheet_(sheet);
+
+  const totalBaseCols = CONFIG.FIRST_MONTH_COL + (CONFIG.DEFAULT_SLOTS_PER_MONTH * CONFIG.SLOT_WIDTH) - 1; // 13 (Col M)
   const existingBlocks = getMonthBlocks_(sheet);
   const lastContentCol = Math.max(sheet.getLastColumn(), totalBaseCols);
 
-  // ធានាថាមាន Columns គ្រប់ដល់ Col K យ៉ាងតិច
+  // ធានាថាមាន Columns គ្រប់ដល់ Col M យ៉ាងតិច
   if (sheet.getMaxColumns() < lastContentCol) {
     sheet.insertColumnsAfter(sheet.getMaxColumns(), lastContentCol - sheet.getMaxColumns());
   }
 
-  // កំណត់ទទឹង Column ស្អាតដូចរូបភាពទី 2
+  // កំណត់ទទឹង Column ស្អាតដូចរូបភាពទី 2 (+ កូដសៀវភៅ)
   sheet.setColumnWidth(1, 46);  // Col A: ល.រ
   sheet.setColumnWidth(2, 175); // Col B: គោត្តនាម-នាម
   sheet.setColumnWidth(3, 46);  // Col C: ភេទ
   for (let c = CONFIG.FIRST_MONTH_COL; c <= Math.max(lastContentCol, totalBaseCols); c += CONFIG.SLOT_WIDTH) {
     sheet.setColumnWidth(c, 150);     // ចំណងជើងសៀវភៅ
-    sheet.setColumnWidth(c + 1, 95);  // កាលបរិច្ឆេទខ្ចី
-    sheet.setColumnWidth(c + 2, 95);  // កាលបរិច្ឆេទសង
-    sheet.setColumnWidth(c + 3, 82);  // ស្ថានភាព
+    sheet.setColumnWidth(c + 1, 86);  // កូដសៀវភៅ
+    sheet.setColumnWidth(c + 2, 95);  // កាលបរិច្ឆេទខ្ចី
+    sheet.setColumnWidth(c + 3, 95);  // កាលបរិច្ឆេទសង
+    sheet.setColumnWidth(c + 4, 82);  // ស្ថានភាព
   }
 
   // កំណត់កម្ពស់ Row 1-11 ដូចរូបភាពទី 2
@@ -812,7 +890,8 @@ function applySchoolTemplateLayout_(sheet, monthName) {
 
   sheet.getRange('F9').setNumberFormat('0%');
 
-  sheet.getRange('G8:K8').merge()
+  const totalBooksEndLetter = colToLetter_(totalBaseCols);
+  sheet.getRange('G8:' + totalBooksEndLetter + '8').merge()
     .setValue('ចំនួនសៀវភៅសរុប')
     .setFontFamily('Kantumruy Pro')
     .setFontSize(12)
@@ -821,7 +900,7 @@ function applySchoolTemplateLayout_(sheet, monthName) {
     .setHorizontalAlignment('center')
     .setVerticalAlignment('middle');
 
-  sheet.getRange('G9:K9').merge()
+  sheet.getRange('G9:' + totalBooksEndLetter + '9').merge()
     .setFontFamily('Kantumruy Pro')
     .setFontSize(13)
     .setFontWeight('bold')
@@ -880,10 +959,16 @@ function applySchoolTemplateLayout_(sheet, monthName) {
 
   // កែទម្រង់ Column សម្រាប់ប្លុកខែដែលមានស្រាប់
   finalBlocks.forEach(function (block) {
-    for (let c = block.startCol; c + 3 <= block.endCol; c += CONFIG.SLOT_WIDTH) {
+    const slotLayout = getSlotLayoutForBlock_(sheet, block);
+    for (let c = block.startCol; c + slotLayout.width - 1 <= block.endCol; c += slotLayout.width) {
       sheet.getRange(CONFIG.FIRST_STUDENT_ROW, c, numBodyRows, 1).setHorizontalAlignment('left').setWrap(true);
-      sheet.getRange(CONFIG.FIRST_STUDENT_ROW, c + 1, numBodyRows, 3).setHorizontalAlignment('center');
-      sheet.getRange(CONFIG.FIRST_STUDENT_ROW, c + 1, numBodyRows, 2).setNumberFormat(CONFIG.DATE_FORMAT);
+      if (slotLayout.codeOffset >= 0) {
+        sheet.getRange(CONFIG.FIRST_STUDENT_ROW, c + slotLayout.codeOffset, numBodyRows, 1)
+          .setHorizontalAlignment('center')
+          .setNumberFormat('@');
+      }
+      sheet.getRange(CONFIG.FIRST_STUDENT_ROW, c + slotLayout.borrowDateOffset, numBodyRows, 3).setHorizontalAlignment('center');
+      sheet.getRange(CONFIG.FIRST_STUDENT_ROW, c + slotLayout.borrowDateOffset, numBodyRows, 2).setNumberFormat(CONFIG.DATE_FORMAT);
     }
   });
 
@@ -904,7 +989,7 @@ function styleMonthBlockHeader_(sheet, block) {
     .setVerticalAlignment('middle')
     .setBorder(true, true, true, true, null, null, '#000000', SpreadsheetApp.BorderStyle.SOLID);
 
-  for (let c = block.startCol; c + 3 <= block.endCol; c += CONFIG.SLOT_WIDTH) {
+  for (let c = block.startCol; c + CONFIG.SLOT_WIDTH - 1 <= block.endCol; c += CONFIG.SLOT_WIDTH) {
     sheet.getRange(CONFIG.HEADER_SUB_ROW, c, 1, CONFIG.SLOT_WIDTH)
       .setValues([CONFIG.SUB_HEADERS])
       .setBackground(CONFIG.COLORS.SUB_HEADER_BG)
@@ -957,10 +1042,11 @@ function updateSummaryFormulas_(sheet) {
     sheet.getRange('C8').setValue('សិស្សអាន');
   }
 
-  // រក Column ទាំងអស់របស់ "ចំណងជើងសៀវភៅ" គ្រប់ខែ និងគ្រប់ Slot (រួមទាំង Slot ទី3 ទី4...)
+  // រក Column ទាំងអស់របស់ "ចំណងជើងសៀវភៅ" គ្រប់ខែ និងគ្រប់ Slot (គាំទ្រទាំង 4 និង 5 Columns)
   const titleCols = [];
   blocks.forEach(function (block) {
-    for (let c = block.startCol; c + 3 <= block.endCol; c += CONFIG.SLOT_WIDTH) {
+    const slotLayout = getSlotLayoutForBlock_(sheet, block);
+    for (let c = block.startCol; c + slotLayout.width - 1 <= block.endCol; c += slotLayout.width) {
       titleCols.push(colToLetter_(c));
     }
   });
@@ -990,7 +1076,166 @@ function sheetHasOverGridImages_(sheet) {
   }
 }
 
-// ===================== Month & Slot Helpers =====================
+// ===================== Month & Slot Helpers (Supports 4-col legacy & 5-col Book Code) =====================
+
+function getSlotLayoutForBlock_(sheet, block) {
+  const width = block.endCol - block.startCol + 1;
+  if (width >= 5) {
+    const sub2 = normalizeKhmer_(sheet.getRange(CONFIG.HEADER_SUB_ROW, block.startCol + 1).getDisplayValue());
+    if (sub2.indexOf('កូដ') !== -1 || sub2.indexOf('code') !== -1) {
+      return {
+        width: 5,
+        codeOffset: 1,
+        borrowDateOffset: 2,
+        returnDateOffset: 3,
+        statusOffset: 4
+      };
+    }
+  }
+  return {
+    width: CONFIG.LEGACY_SLOT_WIDTH,
+    codeOffset: -1,
+    borrowDateOffset: 1,
+    returnDateOffset: 2,
+    statusOffset: 3
+  };
+}
+
+function restoreSummaryHeaderBar_(sheet) {
+  const totalBaseCols = CONFIG.FIRST_MONTH_COL + (CONFIG.DEFAULT_SLOTS_PER_MONTH * CONFIG.SLOT_WIDTH) - 1; // 13 (Col M)
+  const lastCol = Math.max(sheet.getLastColumn(), totalBaseCols);
+
+  // រៀបចំ Rows 8-9 ឡើងវិញក្រោយបញ្ចូលជួរ "កូដសៀវភៅ" ដើម្បីកុំឱ្យ E8/F8/G8:M8 រំកិលខុសកន្លែង
+  sheet.getRange(8, 5, 2, Math.max(lastCol - 4, 1)).breakApart().clearContent().setBackground(null).setBorder(false, false, false, false, false, false);
+
+  sheet.getRange('E8').setValue('ស្រី');
+  sheet.getRange('F8').setValue('ភាគរយ');
+  sheet.getRange('E8:F8')
+    .setBackground(CONFIG.COLORS.SUMMARY_HEADER_BG)
+    .setFontFamily('Kantumruy Pro')
+    .setFontSize(11)
+    .setFontWeight('bold')
+    .setFontColor('#000000')
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setBorder(true, true, true, true, true, true, '#000000', SpreadsheetApp.BorderStyle.SOLID);
+
+  sheet.getRange('E9:F9')
+    .setBackground(CONFIG.COLORS.SUMMARY_VALUE_BG)
+    .setFontFamily('Kantumruy Pro')
+    .setFontSize(13)
+    .setFontWeight('bold')
+    .setFontColor(CONFIG.COLORS.SUMMARY_VALUE_TEXT)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle')
+    .setBorder(true, true, true, true, true, true, '#000000', SpreadsheetApp.BorderStyle.SOLID);
+  sheet.getRange('F9').setNumberFormat('0%');
+
+  const endLetter = colToLetter_(totalBaseCols);
+  sheet.getRange('G8:' + endLetter + '8').merge()
+    .setValue('ចំនួនសៀវភៅសរុប')
+    .setFontFamily('Kantumruy Pro')
+    .setFontSize(12)
+    .setFontWeight('bold')
+    .setFontColor('#000000')
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+
+  sheet.getRange('G9:' + endLetter + '9').merge()
+    .setFontFamily('Kantumruy Pro')
+    .setFontSize(13)
+    .setFontWeight('bold')
+    .setFontColor(CONFIG.COLORS.SUMMARY_VALUE_TEXT)
+    .setHorizontalAlignment('center')
+    .setVerticalAlignment('middle');
+
+  // កែ Merge Row 1-2 ឱ្យស្មើទទឹង A1:M1 / A2:M2 (ប្រសិនបើមានបាវចនាជាតិ)
+  const r1Text = cleanText_(sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0].join(' '));
+  if (r1Text.indexOf('ព្រះរាជាណាចក្រកម្ពុជា') !== -1) {
+    sheet.getRange(1, 1, 1, lastCol).breakApart();
+    sheet.getRange(1, 1, 1, totalBaseCols).merge()
+      .setValue('ព្រះរាជាណាចក្រកម្ពុជា')
+      .setFontFamily('Moul')
+      .setFontSize(12)
+      .setFontWeight('bold')
+      .setHorizontalAlignment('center')
+      .setVerticalAlignment('middle');
+    sheet.getRange(2, 1, 1, lastCol).breakApart();
+    sheet.getRange(2, 1, 1, totalBaseCols).merge()
+      .setValue('ជាតិ សាសនា ព្រះមហាក្សត្រ')
+      .setFontFamily('Moul')
+      .setFontSize(11)
+      .setFontWeight('bold')
+      .setHorizontalAlignment('center')
+      .setVerticalAlignment('middle');
+  }
+}
+
+function ensureBookCodeColumnsInSheet_(sheet) {
+  const blocks = getMonthBlocks_(sheet);
+  if (blocks.length === 0) return false;
+
+  // ប្រមូលប្លុកដែលនៅតែជាទម្រង់ចាស់ (4 Columns)
+  const legacyBlocks = blocks.filter(function (block) {
+    return getSlotLayoutForBlock_(sheet, block).codeOffset === -1;
+  });
+  if (legacyBlocks.length === 0) return false;
+
+  const maxRows = Math.max(getLastStudentRow_(sheet), CONFIG.FIRST_STUDENT_ROW + CONFIG.MIN_DISPLAY_ROWS - 1);
+  const rowCount = maxRows - CONFIG.FIRST_STUDENT_ROW + 1;
+
+  // ត្រូវបញ្ចូលពីស្តាំទៅឆ្វេង ដើម្បីកុំឱ្យរំខានលេខ Column នៃប្លុកខាងឆ្វេង!
+  legacyBlocks.sort(function (a, b) { return b.startCol - a.startCol; });
+
+  legacyBlocks.forEach(function (block) {
+    const slotCols = [];
+    for (let c = block.startCol; c + CONFIG.LEGACY_SLOT_WIDTH - 1 <= block.endCol; c += CONFIG.LEGACY_SLOT_WIDTH) {
+      slotCols.push(c);
+    }
+    // បញ្ចូលជួរឈរ "កូដសៀវភៅ" ភ្លាមៗក្រោយជួរឈរ "ចំណងជើងសៀវភៅ" ពីស្តាំទៅឆ្វេង
+    for (let i = slotCols.length - 1; i >= 0; i--) {
+      const titleCol = slotCols[i];
+      sheet.insertColumnAfter(titleCol);
+      const codeCol = titleCol + 1;
+      sheet.setColumnWidth(codeCol, 86);
+      sheet.getRange(CONFIG.HEADER_SUB_ROW, codeCol)
+        .setValue('កូដសៀវភៅ')
+        .setBackground(CONFIG.COLORS.SUB_HEADER_BG)
+        .setFontFamily('Kantumruy Pro')
+        .setFontSize(9.5)
+        .setFontWeight('bold')
+        .setFontColor('#000000')
+        .setHorizontalAlignment('center')
+        .setVerticalAlignment('middle')
+        .setWrap(true)
+        .setBorder(true, true, true, true, true, true, '#000000', SpreadsheetApp.BorderStyle.SOLID);
+
+      if (rowCount > 0) {
+        sheet.getRange(CONFIG.FIRST_STUDENT_ROW, codeCol, rowCount, 1)
+          .clearContent()
+          .setBackground(null)
+          .setNumberFormat('@')
+          .setFontFamily('Kantumruy Pro')
+          .setFontSize(10)
+          .setHorizontalAlignment('center')
+          .setVerticalAlignment('middle')
+          .setBorder(true, true, true, true, true, true, '#000000', SpreadsheetApp.BorderStyle.SOLID);
+      }
+    }
+
+    const updatedBlock = {
+      monthName: block.monthName,
+      normName: block.normName,
+      startCol: block.startCol,
+      endCol: block.endCol + slotCols.length
+    };
+    styleMonthBlockHeader_(sheet, updatedBlock);
+  });
+
+  restoreSummaryHeaderBar_(sheet);
+  updateSummaryFormulas_(sheet);
+  return true;
+}
 
 function getMonthBlocks_(sheet) {
   const lastCol = Math.max(sheet.getLastColumn(), CONFIG.FIRST_MONTH_COL);
@@ -1028,11 +1273,17 @@ function getMonthBlocks_(sheet) {
     const label = cleanText_(values[i]);
     if (!label) continue;
 
-    let endCol = col + CONFIG.SLOT_WIDTH - 1;
-    while (endCol + CONFIG.SLOT_WIDTH <= lastCol && !blockMap[endCol + 1] && !cleanText_(values[endCol + 1 - CONFIG.FIRST_MONTH_COL])) {
+    const sub2 = col + 1 <= lastCol
+      ? normalizeKhmer_(sheet.getRange(CONFIG.HEADER_SUB_ROW, col + 1).getDisplayValue())
+      : '';
+    const detectedWidth = (sub2.indexOf('កូដ') !== -1 || sub2.indexOf('code') !== -1)
+      ? CONFIG.SLOT_WIDTH
+      : CONFIG.LEGACY_SLOT_WIDTH;
+    let endCol = col + detectedWidth - 1;
+    while (endCol + detectedWidth <= lastCol && !blockMap[endCol + 1] && !cleanText_(values[endCol + 1 - CONFIG.FIRST_MONTH_COL])) {
       const subHeader = cleanText_(sheet.getRange(CONFIG.HEADER_SUB_ROW, endCol + 1).getDisplayValue());
       if (!subHeader) break;
-      endCol += CONFIG.SLOT_WIDTH;
+      endCol += detectedWidth;
     }
 
     blocks.push({
@@ -1075,16 +1326,20 @@ function isMonthBlockEmpty_(sheet, block) {
 }
 
 function findEmptySlotCol_(sheet, studentRow, block) {
+  const slotLayout = getSlotLayoutForBlock_(sheet, block);
   const width = block.endCol - block.startCol + 1;
-  if (width < CONFIG.SLOT_WIDTH) return -1;
+  if (width < slotLayout.width) return -1;
 
   const displays = sheet.getRange(studentRow, block.startCol, 1, width).getDisplayValues()[0];
-  for (let offset = 0; offset + 3 < width; offset += CONFIG.SLOT_WIDTH) {
-    const hasTitle = cleanText_(displays[offset]) !== '';
-    const hasBorrow = cleanText_(displays[offset + 1]) !== '';
-    const hasReturn = cleanText_(displays[offset + 2]) !== '';
-    const hasStatus = cleanText_(displays[offset + 3]) !== '';
-    if (!hasTitle && !hasBorrow && !hasReturn && !hasStatus) {
+  for (let offset = 0; offset + slotLayout.width - 1 < width; offset += slotLayout.width) {
+    let isEmpty = true;
+    for (let k = 0; k < slotLayout.width; k++) {
+      if (cleanText_(displays[offset + k]) !== '') {
+        isEmpty = false;
+        break;
+      }
+    }
+    if (isEmpty) {
       return block.startCol + offset;
     }
   }
@@ -1132,8 +1387,9 @@ function addNewSlotToMonthBlock_(sheet, block) {
       .clearContent()
       .setBorder(true, true, true, true, true, true, '#000000', SpreadsheetApp.BorderStyle.SOLID);
     sheet.getRange(CONFIG.FIRST_STUDENT_ROW, newStartCol, rowCount, 1).setHorizontalAlignment('left').setWrap(true);
-    sheet.getRange(CONFIG.FIRST_STUDENT_ROW, newStartCol + 1, rowCount, 3).setHorizontalAlignment('center');
-    sheet.getRange(CONFIG.FIRST_STUDENT_ROW, newStartCol + 1, rowCount, 2).setNumberFormat(CONFIG.DATE_FORMAT);
+    sheet.getRange(CONFIG.FIRST_STUDENT_ROW, newStartCol + 1, rowCount, 1).setHorizontalAlignment('center').setNumberFormat('@');
+    sheet.getRange(CONFIG.FIRST_STUDENT_ROW, newStartCol + 2, rowCount, 3).setHorizontalAlignment('center');
+    sheet.getRange(CONFIG.FIRST_STUDENT_ROW, newStartCol + 2, rowCount, 2).setNumberFormat(CONFIG.DATE_FORMAT);
   }
 
   block.endCol = newEndCol;
@@ -1142,7 +1398,7 @@ function addNewSlotToMonthBlock_(sheet, block) {
 
 function createNewMonthBlock_(sheet, monthName) {
   const blocks = getMonthBlocks_(sheet);
-  const newWidth = CONFIG.DEFAULT_SLOTS_PER_MONTH * CONFIG.SLOT_WIDTH; // 8 cols = 2 slots
+  const newWidth = CONFIG.DEFAULT_SLOTS_PER_MONTH * CONFIG.SLOT_WIDTH; // 10 cols = 2 slots
   const startCol = blocks.length > 0 ? blocks[blocks.length - 1].endCol + 1 : CONFIG.FIRST_MONTH_COL;
   const endCol = startCol + newWidth - 1;
 
@@ -1157,9 +1413,10 @@ function createNewMonthBlock_(sheet, monthName) {
   for (let s = 0; s < CONFIG.DEFAULT_SLOTS_PER_MONTH; s++) {
     const slotCol = startCol + s * CONFIG.SLOT_WIDTH;
     sheet.setColumnWidth(slotCol, 150);
-    sheet.setColumnWidth(slotCol + 1, 95);
+    sheet.setColumnWidth(slotCol + 1, 86);
     sheet.setColumnWidth(slotCol + 2, 95);
-    sheet.setColumnWidth(slotCol + 3, 82);
+    sheet.setColumnWidth(slotCol + 3, 95);
+    sheet.setColumnWidth(slotCol + 4, 82);
 
     sheet.getRange(CONFIG.HEADER_SUB_ROW, slotCol, 1, CONFIG.SLOT_WIDTH)
       .setValues([CONFIG.SUB_HEADERS])
@@ -1181,8 +1438,9 @@ function createNewMonthBlock_(sheet, monthName) {
         .setBackground(null)
         .setBorder(true, true, true, true, true, true, '#000000', SpreadsheetApp.BorderStyle.SOLID);
       sheet.getRange(CONFIG.FIRST_STUDENT_ROW, slotCol, rowCount, 1).setHorizontalAlignment('left').setWrap(true);
-      sheet.getRange(CONFIG.FIRST_STUDENT_ROW, slotCol + 1, rowCount, 3).setHorizontalAlignment('center');
-      sheet.getRange(CONFIG.FIRST_STUDENT_ROW, slotCol + 1, rowCount, 2).setNumberFormat(CONFIG.DATE_FORMAT);
+      sheet.getRange(CONFIG.FIRST_STUDENT_ROW, slotCol + 1, rowCount, 1).setHorizontalAlignment('center').setNumberFormat('@');
+      sheet.getRange(CONFIG.FIRST_STUDENT_ROW, slotCol + 2, rowCount, 3).setHorizontalAlignment('center');
+      sheet.getRange(CONFIG.FIRST_STUDENT_ROW, slotCol + 2, rowCount, 2).setNumberFormat(CONFIG.DATE_FORMAT);
     }
   }
 
@@ -1517,6 +1775,14 @@ function toKhmerNumber_(num) {
     const d = Number(ch);
     return isNaN(d) ? ch : CONFIG.KHMER_DIGITS[d];
   }).join('');
+}
+
+function toAsciiDigits_(str) {
+  let out = String(str == null ? '' : str);
+  for (let i = 0; i < 10; i++) {
+    out = out.split(CONFIG.KHMER_DIGITS[i]).join(String(i));
+  }
+  return cleanText_(out);
 }
 
 function parseIsoDate_(isoStr) {

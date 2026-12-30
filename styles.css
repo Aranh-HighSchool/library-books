@@ -189,6 +189,7 @@ html, body {
 .icon-xs { width: 15px; height: 15px; flex-shrink: 0; }
 .icon-tab { width: 19px; height: 19px; flex-shrink: 0; transition: transform 0.3s var(--ease-bounce); }
 .label-icon { width: 15px; height: 15px; color: var(--primary); flex-shrink: 0; }
+.label-icon-green { color: var(--emerald); }
 .pill-icon { width: 17px; height: 17px; flex-shrink: 0; }
 .btn-icon { width: 19px; height: 19px; flex-shrink: 0; transition: transform 0.25s var(--ease-spring); }
 .note-icon { width: 18px; height: 18px; flex-shrink: 0; margin-top: 1px; }
@@ -438,9 +439,56 @@ html, body {
 }
 
 .form-row-2 > *,
+.form-row-book > *,
 .form-panel > * {
   min-width: 0;
   max-width: 100%;
+}
+
+.form-row-book {
+  display: grid;
+  grid-template-columns: 1.35fr 0.85fr;
+  gap: 10px;
+  min-width: 0;
+}
+
+.book-entry-box {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px;
+  background: #f4f8ff;
+  border: 1.5px dashed #bfd5fb;
+  border-radius: 15px;
+}
+
+.book-entry-box.book-entry-return {
+  background: #f3fcf8;
+  border-color: #a7f3d0;
+}
+
+.book-entry-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.book-entry-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.book-entry-return .book-entry-title {
+  color: var(--emerald);
+}
+
+.book-entry-box input[type="text"] {
+  background: #ffffff;
 }
 
 .field {
@@ -701,6 +749,46 @@ select:focus {
   color: var(--primary);
 }
 
+.combobox-sub-badge {
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eef2f7;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.btn-add-book-full {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 14px;
+  border: 1.5px solid var(--primary);
+  border-radius: 11px;
+  background: #ffffff;
+  color: var(--primary);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.2s var(--ease-spring);
+}
+
+.btn-add-book-full:hover {
+  background: var(--primary);
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(29, 78, 216, 0.22);
+}
+
+.btn-add-book-full:active {
+  transform: scale(0.98);
+}
+
 /* ================= Multi-Book Controls ================= */
 .count-badge {
   margin-left: auto;
@@ -813,6 +901,18 @@ select:focus {
   border-radius: 999px;
   background: var(--emerald-soft);
   color: var(--emerald);
+  white-space: nowrap;
+}
+
+.book-chip-code {
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   white-space: nowrap;
 }
 
@@ -1063,6 +1163,17 @@ select:focus {
   border-radius: 999px;
   font-weight: 600;
   font-size: 0.77rem;
+}
+
+.code-pill {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.78rem;
+  font-family: inherit;
 }
 
 .card-check {
@@ -1505,6 +1616,7 @@ select:focus {
 @media (max-width: 440px) {
   .container { padding: 12px 10px 30px; }
   .form-row-2 { grid-template-columns: 1fr; }
+  .form-row-book { grid-template-columns: 1fr; }
   .form-panel { padding: 16px 14px 18px; }
   .app-footer { flex-direction: column; text-align: center; gap: 6px; }
 }

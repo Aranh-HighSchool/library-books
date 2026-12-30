@@ -30,7 +30,7 @@
     months: KHMER_MONTHS.slice(),
     currentMonth: KHMER_MONTHS[new Date().getMonth()],
     todayIso: getLocalTodayIso(),
-    selectedBorrowBooks: [], // Array of book titles queued for borrow
+    selectedBorrowBooks: [], // Array of { bookTitle, bookCode } queued for borrow
     borrowedItems: [],       // Active borrowed books fetched from Sheet
     selectedReturnCols: {},  // Map of startCol -> item for multi-select return
     isSubmitting: false
@@ -57,6 +57,7 @@
     borrowBook: document.getElementById('borrowBook'),
     toggleBookDropdown: document.getElementById('toggleBookDropdown'),
     bookDropdown: document.getElementById('bookDropdown'),
+    borrowCode: document.getElementById('borrowCode'),
     addBookBtn: document.getElementById('addBookBtn'),
     borrowBookCountBadge: document.getElementById('borrowBookCountBadge'),
     selectedBooksWrap: document.getElementById('selectedBooksWrap'),
@@ -67,7 +68,6 @@
     toggleReturnClass: document.getElementById('toggleReturnClass'),
     returnClassDropdown: document.getElementById('returnClassDropdown'),
     returnDate: document.getElementById('returnDate'),
-    returnDateDisplay: document.getElementById('returnDateDisplay'),
     returnName: document.getElementById('returnName'),
     returnNameHint: document.getElementById('returnNameHint'),
     checkBorrowedBtn: document.getElementById('checkBorrowedBtn'),
@@ -75,6 +75,9 @@
     toggleSelectAllBtn: document.getElementById('toggleSelectAllBtn'),
     borrowedList: document.getElementById('borrowedList'),
     returnBook: document.getElementById('returnBook'),
+    toggleReturnBook: document.getElementById('toggleReturnBook'),
+    returnBookDropdown: document.getElementById('returnBookDropdown'),
+    returnCode: document.getElementById('returnCode'),
     returnSelectionHint: document.getElementById('returnSelectionHint'),
     returnSubmitBtn: document.getElementById('returnSubmitBtn'),
     receiptCard: document.getElementById('receiptCard'),
@@ -102,7 +105,7 @@
   function init() {
     populateMonths();
     el.borrowDate.value = state.todayIso;
-    syncAutoReturnDate();
+    if (el.returnDate) el.returnDate.value = state.todayIso;
 
     // 1. Load cached data immediately (0ms instant UI)
     restoreCache();
@@ -124,11 +127,12 @@
     loadInitialData(false);
   }
 
-  function syncAutoReturnDate() {
-    const todayIso = getLocalTodayIso();
+  function syncDefaultReturnDate() {
+    const todayIso = state.todayIso || getLocalTodayIso();
     state.todayIso = todayIso;
-    if (el.returnDate) el.returnDate.value = todayIso;
-    if (el.returnDateDisplay) el.returnDateDisplay.textContent = formatIsoToKhmerSlash(todayIso);
+    if (el.returnDate && !el.returnDate.value) {
+      el.returnDate.value = todayIso;
+    }
   }
 
   function restoreCache() {
@@ -226,7 +230,7 @@
       }
     });
 
-    // Book Title Combobox — selecting an item adds it right away to the multi-book list!
+    // Book Title Combobox — selecting fills title and focuses Book Code input (follows Main Books)
     bindCombobox({
       input: el.borrowBook,
       toggleBtn: el.toggleBookDropdown,
@@ -234,27 +238,78 @@
       getItems: () => state.books,
       newBadgeText: '+ សៀវភៅថ្មី',
       newBadgeClass: 'combobox-new-badge',
-      emptyText: 'មិនទាន់មានក្នុងបញ្ជី — វាយឈ្មោះសៀវភៅថ្មីរួចចុច + បន្ថែម។',
+      emptyText: 'មិនទាន់មានក្នុងបញ្ជី — វាយឈ្មោះសៀវភៅថ្មី រួចបញ្ចូលកូដសៀវភៅ។',
       onSelect: (val) => {
-        addBookToBorrowList(val);
+        el.borrowBook.value = val;
+        updateBorrowSubmitLabel();
+        if (el.borrowCode) setTimeout(() => el.borrowCode.focus(), 40);
+      },
+      onInput: () => {
+        updateBorrowSubmitLabel();
       }
     });
 
+    // Return Manual Book Title Combobox (auto-fills borrowed bookCode if found!)
+    if (el.returnBook && el.toggleReturnBook && el.returnBookDropdown) {
+      bindCombobox({
+        input: el.returnBook,
+        toggleBtn: el.toggleReturnBook,
+        dropdown: el.returnBookDropdown,
+        getItems: () => {
+          if (state.borrowedItems.length > 0) {
+            return state.borrowedItems.map((it) => ({
+              value: it.bookTitle,
+              label: it.bookTitle,
+              badge: it.bookCode ? 'កូដ ' + it.bookCode : (it.monthName || '')
+            }));
+          }
+          return state.books;
+        },
+        newBadgeText: '',
+        newBadgeClass: '',
+        emptyText: 'មិនមានសៀវភៅកំពុងខ្ចី ឬរកមិនឃើញចំណងជើងនេះទេ។',
+        onSelect: (val) => {
+          el.returnBook.value = val;
+          const found = state.borrowedItems.find((it) => normalizeKhmer(it.bookTitle) === normalizeKhmer(val));
+          if (found && found.bookCode && el.returnCode) {
+            el.returnCode.value = found.bookCode;
+          }
+          updateReturnSubmitLabel();
+        },
+        onInput: () => {
+          updateReturnSubmitLabel();
+        }
+      });
+    }
+
     el.addBookBtn.addEventListener('click', () => {
-      addBookToBorrowList(el.borrowBook.value);
-      el.borrowBook.focus();
+      addCurrentBookToQueue();
     });
 
     el.borrowBook.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        addBookToBorrowList(el.borrowBook.value);
+        if (el.borrowCode && !cleanText(el.borrowCode.value)) {
+          el.borrowCode.focus();
+        } else {
+          addCurrentBookToQueue();
+        }
       }
     });
 
-    el.borrowBook.addEventListener('input', () => {
-      updateBorrowSubmitLabel();
-    });
+    if (el.borrowCode) {
+      el.borrowCode.addEventListener('input', updateBorrowSubmitLabel);
+      el.borrowCode.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          addCurrentBookToQueue();
+        }
+      });
+    }
+
+    if (el.returnCode) {
+      el.returnCode.addEventListener('input', updateReturnSubmitLabel);
+    }
 
     document.addEventListener('click', (e) => {
       if (!e.target.closest('.combobox-field')) {
@@ -306,30 +361,37 @@
     }
   }
 
-  // ===================== Multi-Book Borrow Queue =====================
+  // ===================== Multi-Book Borrow Queue (with Book Code) =====================
 
-  function addBookToBorrowList(rawTitle) {
-    const title = cleanText(rawTitle);
-    if (!title) {
+  function addCurrentBookToQueue() {
+    const bookTitle = cleanText(el.borrowBook.value);
+    const bookCode = el.borrowCode ? cleanText(el.borrowCode.value) : '';
+
+    if (!bookTitle) {
+      showAlert('error', 'សូមជ្រើសរើស ឬវាយចំណងជើងសៀវភៅជាមុនសិន។');
       el.borrowBook.focus();
       return;
     }
+    if (!bookCode) {
+      showAlert('error', 'សូមបញ្ចូលកូដសៀវភៅសម្រាប់ "' + bookTitle + '" (ឧ. 9778)។');
+      if (el.borrowCode) el.borrowCode.focus();
+      return;
+    }
 
-    const norm = normalizeKhmer(title);
-    const exists = state.selectedBorrowBooks.some((t) => normalizeKhmer(t) === norm);
+    const norm = normalizeKhmer(bookTitle);
+    const exists = state.selectedBorrowBooks.some((it) => normalizeKhmer(it.bookTitle) === norm);
     if (exists) {
-      showAlert('error', 'សៀវភៅ "' + title + '" មាននៅក្នុងបញ្ជីរួចហើយ។');
-      el.borrowBook.value = '';
-      closeAllDropdowns();
-      updateBorrowSubmitLabel();
+      showAlert('error', 'សៀវភៅ "' + bookTitle + '" មាននៅក្នុងបញ្ជីរួចហើយ។ សូមលុបចេញសិនបើចង់កែកូដ។');
       return;
     }
 
     hideAlert();
-    state.selectedBorrowBooks.push(title);
+    state.selectedBorrowBooks.push({ bookTitle: bookTitle, bookCode: bookCode });
     el.borrowBook.value = '';
+    if (el.borrowCode) el.borrowCode.value = '';
     closeAllDropdowns();
     renderSelectedBorrowBooks();
+    el.borrowBook.focus();
   }
 
   function removeBookFromBorrowList(index) {
@@ -345,14 +407,15 @@
     el.borrowBookCountBadge.classList.toggle('hidden', count === 0);
     el.borrowBookCountBadge.textContent = count + ' ក្បាល';
 
-    state.selectedBorrowBooks.forEach((title, idx) => {
-      const isNew = !state.books.some((b) => normalizeKhmer(b) === normalizeKhmer(title));
+    state.selectedBorrowBooks.forEach((item, idx) => {
+      const isNew = !state.books.some((b) => normalizeKhmer(b) === normalizeKhmer(item.bookTitle));
       const li = document.createElement('li');
       li.className = 'book-chip';
       li.innerHTML =
         '<span class="book-chip-num">' + (idx + 1) + '</span>' +
-        '<span class="book-chip-title">' + escapeHtml(title) + '</span>' +
+        '<span class="book-chip-title">' + escapeHtml(item.bookTitle) + '</span>' +
         (isNew ? '<span class="book-chip-new">ថ្មី</span>' : '') +
+        (item.bookCode ? '<span class="book-chip-code">' + escapeHtml(item.bookCode) + '</span>' : '') +
         '<button type="button" class="book-chip-remove" aria-label="ដកសៀវភៅចេញ">' + ICONS.close + '</button>';
 
       li.querySelector('.book-chip-remove').addEventListener('click', () => {
@@ -364,13 +427,35 @@
     updateBorrowSubmitLabel();
   }
 
-  function getBorrowSubmitCount() {
-    const typed = cleanText(el.borrowBook.value);
-    const list = state.selectedBorrowBooks.slice();
-    if (typed && !list.some((t) => normalizeKhmer(t) === normalizeKhmer(typed))) {
-      list.push(typed);
+  function collectBorrowItemsForSubmit(strict) {
+    const items = state.selectedBorrowBooks.slice();
+    const typedBook = cleanText(el.borrowBook.value);
+    const typedCode = el.borrowCode ? cleanText(el.borrowCode.value) : '';
+
+    if (typedBook || typedCode) {
+      if (strict && (!typedBook || !typedCode)) {
+        return {
+          error: !typedBook
+            ? 'សូមជ្រើសរើស ឬវាយចំណងជើងសៀវភៅសម្រាប់កូដ "' + typedCode + '"។'
+            : 'សូមបញ្ចូលកូដសៀវភៅសម្រាប់ "' + typedBook + '"។'
+        };
+      }
+      if (typedBook && typedCode) {
+        const exists = items.some((it) => normalizeKhmer(it.bookTitle) === normalizeKhmer(typedBook));
+        if (!exists) {
+          items.push({ bookTitle: typedBook, bookCode: typedCode });
+        } else if (strict) {
+          return { error: 'សៀវភៅ "' + typedBook + '" មាននៅក្នុងបញ្ជីរួចហើយ។' };
+        }
+      }
     }
-    return list.length;
+
+    return { items: items };
+  }
+
+  function getBorrowSubmitCount() {
+    const res = collectBorrowItemsForSubmit(false);
+    return res.items ? res.items.length : 0;
   }
 
   function updateBorrowSubmitLabel() {
@@ -380,23 +465,34 @@
       ? 'រក្សាទុកការខ្ចីសៀវភៅ (' + count + ' ក្បាល)'
       : 'រក្សាទុកការខ្ចីសៀវភៅ';
     el.borrowSubmitBtn.disabled = count === 0;
-    el.borrowSubmitBtn.title = count === 0 ? 'សូមជ្រើសរើស ឬវាយចំណងជើងសៀវភៅយ៉ាងតិច ១ ក្បាល' : '';
+    el.borrowSubmitBtn.title = count === 0 ? 'សូមជ្រើសរើស ឬវាយចំណងជើងសៀវភៅ និងកូដយ៉ាងតិច ១ ក្បាល' : '';
     el.borrowSubmitBtn.innerHTML = ICONS.save + '<span class="btn-label">' + escapeHtml(label) + '</span>';
   }
 
   // ===================== Return Multi-Select Helpers =====================
 
-  function getSelectedReturnItems() {
+  function collectReturnItemsForSubmit(strict) {
     const list = Object.keys(state.selectedReturnCols).map((k) => state.selectedReturnCols[k]);
     const manualTitle = el.returnBook ? cleanText(el.returnBook.value) : '';
-    if (manualTitle) {
-      const norm = normalizeKhmer(manualTitle);
-      const alreadyInList = list.some((it) => normalizeKhmer(it.bookTitle) === norm);
-      if (!alreadyInList) {
-        list.push({ bookTitle: manualTitle, startCol: 0 });
+    const manualCode = el.returnCode ? cleanText(el.returnCode.value) : '';
+
+    if (manualTitle || manualCode) {
+      if (strict && !manualTitle) {
+        return { error: 'សូមជ្រើសរើស ឬវាយចំណងជើងសៀវភៅសម្រាប់កូដ "' + manualCode + '"។' };
+      }
+      if (manualTitle) {
+        const norm = normalizeKhmer(manualTitle);
+        const alreadyInList = list.some((it) => normalizeKhmer(it.bookTitle) === norm);
+        if (!alreadyInList) {
+          list.push({ bookTitle: manualTitle, bookCode: manualCode, startCol: 0 });
+        }
       }
     }
-    return list;
+    return { items: list };
+  }
+
+  function getSelectedReturnItems() {
+    return collectReturnItemsForSubmit(false).items || [];
   }
 
   function updateReturnSubmitLabel() {
@@ -455,10 +551,16 @@
     const { input, toggleBtn, dropdown, getItems, newBadgeText, newBadgeClass, emptyText, onSelect, onInput } = opts;
 
     const render = (query) => {
-      const items = getItems() || [];
+      const rawItems = getItems() || [];
+      const items = rawItems.map((it) => (typeof it === 'string' ? { value: it, label: it, badge: '' } : it));
       const qRaw = cleanText(query);
       const q = normalizeKhmer(qRaw);
-      const filtered = items.filter((item) => !q || normalizeKhmer(item).includes(q));
+      const filtered = items.filter((item) => {
+        if (!q) return true;
+        return normalizeKhmer(item.value).includes(q)
+          || normalizeKhmer(item.label).includes(q)
+          || (item.badge ? normalizeKhmer(item.badge).includes(q) : false);
+      });
 
       dropdown.innerHTML = '';
 
@@ -480,20 +582,22 @@
           dropdown.appendChild(empty);
         }
       } else {
-        filtered.slice(0, 60).forEach((title) => {
+        filtered.slice(0, 60).forEach((item) => {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'combobox-item';
           btn.setAttribute('role', 'option');
-          btn.textContent = title;
+          btn.innerHTML =
+            '<span>' + escapeHtml(item.label) + '</span>' +
+            (item.badge ? '<span class="combobox-sub-badge">' + escapeHtml(item.badge) + '</span>' : '');
           btn.addEventListener('click', () => {
-            if (onSelect) onSelect(title);
+            if (onSelect) onSelect(item.value);
             closeDropdown(dropdown, toggleBtn);
           });
           dropdown.appendChild(btn);
         });
 
-        const exactExists = items.some((it) => normalizeKhmer(it) === q);
+        const exactExists = items.some((it) => normalizeKhmer(it.value) === q || normalizeKhmer(it.label) === q);
         if (qRaw && !exactExists && newBadgeText) {
           const newBtn = document.createElement('button');
           newBtn.type = 'button';
@@ -592,8 +696,7 @@
       if (data.currentMonth) state.currentMonth = data.currentMonth;
       if (data.todayIso) {
         state.todayIso = data.todayIso;
-        if (el.returnDate) el.returnDate.value = data.todayIso;
-        if (el.returnDateDisplay) el.returnDateDisplay.textContent = formatIsoToKhmerSlash(data.todayIso);
+        syncDefaultReturnDate();
       }
 
       saveCache();
@@ -833,7 +936,9 @@
           '<div class="borrowed-card-title">' + escapeHtml(item.bookTitle) + '</div>' +
           '<div class="borrowed-card-meta">' +
             '<span class="meta-pill">កំពុងខ្ចី</span>' +
-            '<span>' + escapeHtml(item.monthName) + (item.borrowDate ? '<span>• ' + escapeHtml(item.borrowDate) + '</span>' : '') +
+            (item.bookCode ? '<span class="code-pill">កូដ ' + escapeHtml(item.bookCode) + '</span>' : '') +
+            '<span>' + escapeHtml(item.monthName) + '</span>' +
+            (item.borrowDate ? '<span>• ' + escapeHtml(item.borrowDate) + '</span>' : '') +
           '</div>' +
         '</div>' +
         '<span class="card-check">' + ICONS.check + '</span>';
@@ -873,12 +978,9 @@
       return;
     }
 
-    // Include any book currently typed in the input box too (smooth single-book UX!)
-    const bookTitles = state.selectedBorrowBooks.slice();
-    const typedBook = cleanText(el.borrowBook.value);
-    if (typedBook && !bookTitles.some((t) => normalizeKhmer(t) === normalizeKhmer(typedBook))) {
-      bookTitles.push(typedBook);
-    }
+    const collected = collectBorrowItemsForSubmit(true);
+    if (collected.error) return showAlert('error', collected.error);
+    const items = collected.items || [];
 
     const genderRadio = document.querySelector('input[name="borrowGender"]:checked');
     const payload = {
@@ -887,17 +989,18 @@
       monthName: el.borrowMonth.value.trim(),
       studentName: cleanText(el.borrowName.value),
       gender: genderRadio ? genderRadio.value : '',
-      bookTitles: bookTitles,
+      items: items,
+      bookTitles: items.map((it) => it.bookTitle),
       borrowDate: el.borrowDate.value.trim()
     };
 
     if (!payload.className) return showAlert('error', 'សូមជ្រើសរើស ឬវាយឈ្មោះថ្នាក់។');
     if (!payload.studentName) return showAlert('error', 'សូមបញ្ចូលគោត្តនាម-នាមសិស្ស។');
     if (!payload.gender) return showAlert('error', 'សូមជ្រើសរើសភេទ (ប ឬ ស)។');
-    if (payload.bookTitles.length === 0) return showAlert('error', 'សូមបញ្ចូល ឬជ្រើសរើសចំណងជើងសៀវភៅយ៉ាងតិច ១ ក្បាល។');
+    if (payload.items.length === 0) return showAlert('error', 'សូមជ្រើសរើសចំណងជើងសៀវភៅ និងបញ្ចូលកូដសៀវភៅយ៉ាងតិច ១ ក្បាល។');
     if (!payload.borrowDate) return showAlert('error', 'សូមជ្រើសរើសកាលបរិច្ឆេទខ្ចី។');
 
-    setSubmitting(true, el.borrowSubmitBtn, 'កំពុងរក្សាទុក ' + payload.bookTitles.length + ' ក្បាល...', ICONS.save);
+    setSubmitting(true, el.borrowSubmitBtn, 'កំពុងរក្សាទុក ' + payload.items.length + ' ក្បាល...', ICONS.save);
 
     try {
       const data = await postToAppsScript(payload);
@@ -933,21 +1036,23 @@
       return;
     }
 
-    const items = getSelectedReturnItems().map((it) => ({
+    const collected = collectReturnItemsForSubmit(true);
+    if (collected.error) return showAlert('error', collected.error);
+
+    const items = (collected.items || []).map((it) => ({
       bookTitle: it.bookTitle,
+      bookCode: it.bookCode || '',
       startCol: it.startCol || 0
     }));
 
-    const todayIso = state.todayIso || getLocalTodayIso();
-    if (el.returnDate) el.returnDate.value = todayIso;
-    if (el.returnDateDisplay) el.returnDateDisplay.textContent = formatIsoToKhmerSlash(todayIso);
+    const returnDate = el.returnDate ? el.returnDate.value.trim() : '';
 
     const payload = {
       action: 'return',
       className: cleanText(el.returnClass.value),
       studentName: cleanText(el.returnName.value),
       items: items,
-      returnDate: todayIso
+      returnDate: returnDate
     };
 
     if (!payload.className) return showAlert('error', 'សូមជ្រើសរើស ឬវាយឈ្មោះថ្នាក់។');
@@ -1022,12 +1127,15 @@
     if (records.length > 0) {
       const ul = document.createElement('ul');
       ul.className = 'receipt-books-list';
-      ul.innerHTML = records.map((rec, idx) => (
-        '<li class="receipt-book-item" style="--row-delay:' + (260 + idx * 55) + 'ms">' +
-          '<span class="receipt-book-name">' + (idx + 1) + '. ' + escapeHtml(rec.bookTitle) + '</span>' +
-          '<span class="receipt-book-slot">' + escapeHtml(rec.monthName || '') + (rec.slotNumber) + '</span>' +
-        '</li>'
-      )).join('');
+      ul.innerHTML = records.map((rec, idx) => {
+        const slotText = (rec.bookCode ? 'កូដ ' + rec.bookCode + ' • ' : '') + (rec.monthName || '') + (rec.slotNumber ? ' ' + rec.slotNumber : '');
+        return (
+          '<li class="receipt-book-item" style="--row-delay:' + (260 + idx * 55) + 'ms">' +
+            '<span class="receipt-book-name">' + (idx + 1) + '. ' + escapeHtml(rec.bookTitle) + '</span>' +
+            '<span class="receipt-book-slot">' + escapeHtml(slotText) + '</span>' +
+          '</li>'
+        );
+      }).join('');
       el.receiptDetails.insertAdjacentElement('afterend', ul);
     }
 
@@ -1088,6 +1196,7 @@
     if (state.mode === 'borrow') {
       state.selectedBorrowBooks = [];
       el.borrowBook.value = '';
+      if (el.borrowCode) el.borrowCode.value = '';
       el.borrowName.value = '';
       document.querySelectorAll('input[name="borrowGender"]').forEach((r) => { r.checked = false; });
       el.borrowDate.value = state.todayIso;
@@ -1096,12 +1205,13 @@
       checkExistingStudentForBorrow();
     } else {
       if (el.returnBook) el.returnBook.value = '';
+      if (el.returnCode) el.returnCode.value = '';
       el.returnName.value = '';
       state.selectedReturnCols = {};
       state.borrowedItems = [];
       el.borrowedListWrap.classList.add('hidden');
       el.borrowedList.innerHTML = '';
-      syncAutoReturnDate();
+      if (el.returnDate) el.returnDate.value = state.todayIso;
       if (el.returnNameHint) {
         el.returnNameHint.textContent = 'បញ្ចូលថ្នាក់ និងឈ្មោះសិស្ស ដើម្បីទាញបញ្ជីសៀវភៅដែលកំពុងខ្ចី។';
         el.returnNameHint.className = 'hint';

@@ -191,52 +191,71 @@
           </div>
         </div>
 
-        <!-- Book Title Combobox + Add Multiple Books -->
-        <div class="field combobox-field" data-combo="borrowBook">
-          <label for="borrowBook">
-            <svg class="label-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-            </svg>
-            <span>ចំណងជើងសៀវភៅ<span class="req">*</span></span>
+        <!-- Book Title & Book Code Pair (Follows Main Books) -->
+        <div class="book-entry-box">
+          <div class="book-entry-header">
+            <span class="book-entry-title">
+              <svg class="label-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+              </svg>
+              <span>ជ្រើសរើសសៀវភៅ និងកូដ</span>
+            </span>
             <span id="borrowBookCountBadge" class="count-badge hidden">0 ក្បាល</span>
-          </label>
-          <div class="combobox-anchor">
-            <div class="book-input-row">
-              <div class="combobox-wrap book-combobox-grow">
-                <input
-                  type="text"
-                  id="borrowBook"
-                  placeholder="វាយឈ្មោះសៀវភៅ"
-                  aria-autocomplete="list"
-                  aria-controls="bookDropdown"
-                />
-                <button
-                  type="button"
-                  id="toggleBookDropdown"
-                  class="combobox-btn"
-                  aria-label="បើកបញ្ជីសៀវភៅ"
-                  title="ជ្រើសរើសសៀវភៅពី Google Sheet"
-                >
-                  <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="m6 9 6 6 6-6" />
-                  </svg>
-                </button>
-              </div>
-              <button
-                type="button"
-                id="addBookBtn"
-                class="btn-add-book"
-                title="បន្ថែមសៀវភៅចូលបញ្ជី"
-              >
-                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M5 12h14" />
-                  <path d="M12 5v14" />
-                </svg>
-                <span>បន្ថែម</span>
-              </button>
-            </div>
-            <div id="bookDropdown" class="combobox-dropdown hidden" role="listbox"></div>
           </div>
+
+          <div class="form-row-book">
+            <!-- Book Title Combobox -->
+            <div class="field combobox-field" data-combo="borrowBook">
+              <label for="borrowBook">ចំណងជើងសៀវភៅ <span class="req">*</span></label>
+              <div class="combobox-anchor">
+                <div class="combobox-wrap">
+                  <input
+                    type="text"
+                    id="borrowBook"
+                    placeholder="វាយ ឬរើសឈ្មោះសៀវភៅ"
+                    aria-autocomplete="list"
+                    aria-controls="bookDropdown"
+                  />
+                  <button
+                    type="button"
+                    id="toggleBookDropdown"
+                    class="combobox-btn"
+                    aria-label="បើកបញ្ជីសៀវភៅ"
+                    title="ជ្រើសរើសសៀវភៅពី Google Sheet"
+                  >
+                    <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </button>
+                </div>
+                <div id="bookDropdown" class="combobox-dropdown hidden" role="listbox"></div>
+              </div>
+            </div>
+
+            <!-- Book Code Input -->
+            <div class="field">
+              <label for="borrowCode">កូដសៀវភៅ <span class="req">*</span></label>
+              <input
+                type="text"
+                id="borrowCode"
+                inputmode="text"
+                placeholder="ឧ. 9778"
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            id="addBookBtn"
+            class="btn-add-book-full"
+            title="បន្ថែមសៀវភៅចូលបញ្ជី"
+          >
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12h14" />
+              <path d="M12 5v14" />
+            </svg>
+            <span>បន្ថែមសៀវភៅមួយក្បាលទៀត</span>
+          </button>
 
           <!-- Added Books Queue -->
           <div id="selectedBooksWrap" class="selected-books-wrap hidden" aria-live="polite">
@@ -305,23 +324,16 @@
           </div>
 
           <div class="field">
-            <label>
-              <svg class="label-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <label for="returnDate">
+              <svg class="label-icon label-icon-green" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect width="18" height="18" x="3" y="4" rx="2" ry="2" />
                 <line x1="16" x2="16" y1="2" y2="6" />
                 <line x1="8" x2="8" y1="2" y2="6" />
                 <line x1="3" x2="21" y1="10" y2="10" />
               </svg>
-              <span>កាលបរិច្ឆេទសង</span>
+              <span>កាលបរិច្ឆេទសង <span class="req">*</span></span>
             </label>
-            <div class="date-readonly" aria-label="កាលបរិច្ឆេទសងស្វ័យប្រវត្តិថ្ងៃនេះ">
-              <span id="returnDateDisplay">--/--/----</span>
-              <svg class="icon-xs lock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-              </svg>
-            </div>
-            <input type="hidden" id="returnDate" />
+            <input type="date" id="returnDate" required />
           </div>
         </div>
 
@@ -368,7 +380,7 @@
           </div>
           <div id="borrowedList" class="borrowed-list"></div>
         </div>
-
+        
         <button type="submit" id="returnSubmitBtn" class="btn-submit btn-return">
           <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
